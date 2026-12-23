@@ -96,7 +96,7 @@ def all_pages(path):
 
 def num(v):
     try:
-        return str(Decimal(str(v).replace(',', '.')).normalize()) if v not in (None, '') else ''
+        return format(Decimal(str(v).replace(',', '.')).normalize(), 'f') if v not in (None, '') else ''  # 'f': never 1.08E+3
     except (InvalidOperation, ValueError):
         return ''
 
