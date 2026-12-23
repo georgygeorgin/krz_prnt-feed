@@ -25,9 +25,9 @@ permissions:
 
 # serialize this workflow's own runs only - a shared group with Prenta's workflow
 # was starving its scheduled cron (GitHub skips a workflow's queued scheduled run
-# while another workflow holds a shared concurrency group). Each feed now restores
-# and republishes both cached files regardless of order, so cross-serializing the
-# two workflows is no longer needed for correctness.
+# while another workflow holds a shared concurrency group). Without the shared
+# group each feed must restore the OTHER feed's cached file as late as possible
+# (right before publishing), or a long run publishes a stale copy of it.
 concurrency:
   group: pages-feed-f9
   cancel-in-progress: false
@@ -76,25 +76,15 @@ jobs:
           path: feeds-f9
           key: feed-f9-none
           restore-keys: feed-f9-
-      - uses: actions/cache/restore@v4
-        if: ${{ !inputs.probe && inputs.spec_parts == '' }}
-        with:
-          path: feeds-prenta
-          key: feed-prenta-none
-          restore-keys: feed-prenta-
 
       - name: Collect feeds into public/
         if: ${{ !inputs.probe && inputs.spec_parts == '' }}
         run: |
-          mkdir -p public feeds-f9 feeds-prenta
+          mkdir -p public feeds-f9
           cp -n feeds-f9/* public/ 2>/dev/null || true
-          cp -n feeds-prenta/* public/ 2>/dev/null || true
           # first run after the switch (empty cache): take what is online now
           if [ -n "${{ vars.F9_FEED_FILE }}" ] && [ ! -s "public/${{ vars.F9_FEED_FILE }}" ]; then
             curl -fsS "${{ vars.PAGES_URL }}/${{ vars.F9_FEED_FILE }}" -o "public/${{ vars.F9_FEED_FILE }}" || true
-          fi
-          if [ -n "${{ vars.FEED_FILE }}" ] && [ ! -s "public/${{ vars.FEED_FILE }}" ]; then
-            curl -fsS "${{ vars.PAGES_URL }}/${{ vars.FEED_FILE }}" -o "public/${{ vars.FEED_FILE }}" || true
           fi
           ls -la public
 
@@ -118,6 +108,25 @@ jobs:
         with:
           path: feeds-f9
           key: feed-f9-${{ github.run_id }}
+
+      # The other feed is restored only now, right before publishing. Restored at the start
+      # (as before) it was stale by the time a long build finished, and this deploy put the
+      # older file back over the newer one.
+      - uses: actions/cache/restore@v4
+        if: ${{ !inputs.probe && inputs.spec_parts == '' }}
+        with:
+          path: feeds-prenta
+          key: feed-prenta-none
+          restore-keys: feed-prenta-
+      - name: Add the latest prenta feed
+        if: ${{ !inputs.probe && inputs.spec_parts == '' }}
+        run: |
+          cp -f feeds-prenta/* public/ 2>/dev/null || true
+          # empty cache: take what is online now
+          if [ -n "${{ vars.FEED_FILE }}" ] && [ ! -s "public/${{ vars.FEED_FILE }}" ]; then
+            curl -fsS "${{ vars.PAGES_URL }}/${{ vars.FEED_FILE }}" -o "public/${{ vars.FEED_FILE }}" || true
+          fi
+          ls -la public
 
       - name: No directory listing
         if: ${{ !inputs.probe && inputs.spec_parts == '' }}

@@ -39,23 +39,14 @@ jobs:
           path: feeds-prenta
           key: feed-prenta-none
           restore-keys: feed-prenta-
-      - uses: actions/cache/restore@v4
-        with:
-          path: feeds-f9
-          key: feed-f9-none
-          restore-keys: feed-f9-
 
       - name: Collect feeds into public/
         run: |
-          mkdir -p public feeds-prenta feeds-f9
+          mkdir -p public feeds-prenta
           cp -n feeds-prenta/* public/ 2>/dev/null || true
-          cp -n feeds-f9/* public/ 2>/dev/null || true
           # first run after the switch (empty cache): take what is online now
           if [ -n "${{ vars.FEED_FILE }}" ] && [ ! -s "public/${{ vars.FEED_FILE }}" ]; then
             curl -fsS "${{ vars.PAGES_URL }}/${{ vars.FEED_FILE }}" -o "public/${{ vars.FEED_FILE }}" || true
-          fi
-          if [ -n "${{ vars.F9_FEED_FILE }}" ] && [ ! -s "public/${{ vars.F9_FEED_FILE }}" ]; then
-            curl -fsS "${{ vars.PAGES_URL }}/${{ vars.F9_FEED_FILE }}" -o "public/${{ vars.F9_FEED_FILE }}" || true
           fi
           ls -la public
 
@@ -80,6 +71,23 @@ jobs:
         with:
           path: feeds-prenta
           key: feed-prenta-${{ github.run_id }}
+
+      # The other feed is restored only now, right before publishing. Restored at the start
+      # (as before) it was stale by the time a long build finished, and this deploy put the
+      # older file back over the newer one.
+      - uses: actions/cache/restore@v4
+        with:
+          path: feeds-f9
+          key: feed-f9-none
+          restore-keys: feed-f9-
+      - name: Add the latest f9 feed
+        run: |
+          cp -f feeds-f9/* public/ 2>/dev/null || true
+          # empty cache: take what is online now
+          if [ -n "${{ vars.F9_FEED_FILE }}" ] && [ ! -s "public/${{ vars.F9_FEED_FILE }}" ]; then
+            curl -fsS "${{ vars.PAGES_URL }}/${{ vars.F9_FEED_FILE }}" -o "public/${{ vars.F9_FEED_FILE }}" || true
+          fi
+          ls -la public
 
       - name: No directory listing
         run: echo '<!doctype html><title>.</title>' > public/index.html
