@@ -1,0 +1,118 @@
+name: ELKO + Sanistal XML feeds
+
+on:
+  schedule:
+    - cron: '25 */4 * * *'   # every 4 hours (UTC), 15 min after F9 (:10) and before Prenta (:40)
+  workflow_dispatch: {}       # manual "Run workflow" button
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# own concurrency group: never blocks or cancels the Prenta / F9 runs
+concurrency:
+  group: pages-feed-derived
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+
+      # last published ELKO / Sanistal files (also used for the "too small" safety check)
+      - uses: actions/cache/restore@v4
+        with:
+          path: feeds-derived
+          key: feed-derived-none
+          restore-keys: feed-derived-
+
+      - name: Collect feeds into public/
+        run: |
+          mkdir -p public feeds-derived
+          cp -n feeds-derived/* public/ 2>/dev/null || true
+          for f in "${{ vars.ELKO_PLUS_FILE }}" "${{ vars.SANISTAL_FILE }}"; do
+            if [ -n "$f" ] && [ ! -s "public/$f" ]; then
+              curl -fsS "${{ vars.PAGES_URL }}/$f" -o "public/$f" || rm -f "public/$f"
+            fi
+          done
+          ls -la public
+
+      # Each build is independent: if one source is down, the other still publishes and the old
+      # file of the failed one stays online.
+      - name: ELKO feed plus category_brand
+        id: elko
+        continue-on-error: true
+        env:
+          SRC: ${{ secrets.ELKO_SRC_URL }}
+        run: python3 derived/elko_plus.py "$SRC" "public/${{ vars.ELKO_PLUS_FILE }}"
+
+      - name: Sanistal feed
+        id: sanistal
+        continue-on-error: true
+        env:
+          SRC: ${{ secrets.SANISTAL_SRC_URL }}
+        run: python3 derived/sanistal_feed.py "$SRC" "public/${{ vars.SANISTAL_FILE }}"
+
+      - name: Keep the new files in the cache
+        run: |
+          rm -f feeds-derived/*
+          for f in "${{ vars.ELKO_PLUS_FILE }}" "${{ vars.SANISTAL_FILE }}"; do
+            [ -s "public/$f" ] && cp "public/$f" feeds-derived/ || true
+          done
+          ls -la feeds-derived
+      - uses: actions/cache/save@v4
+        with:
+          path: feeds-derived
+          key: feed-derived-${{ github.run_id }}
+
+      # Prenta and F9 are restored only now, right before publishing, so a long run of
+      # theirs cannot be overwritten by an older copy.
+      - uses: actions/cache/restore@v4
+        with:
+          path: feeds-prenta
+          key: feed-prenta-none
+          restore-keys: feed-prenta-
+      - uses: actions/cache/restore@v4
+        with:
+          path: feeds-f9
+          key: feed-f9-none
+          restore-keys: feed-f9-
+      - name: Add the latest Prenta and F9 feeds
+        run: |
+          cp -f feeds-prenta/* public/ 2>/dev/null || true
+          cp -f feeds-f9/* public/ 2>/dev/null || true
+          for f in "${{ vars.FEED_FILE }}" "${{ vars.F9_FEED_FILE }}"; do
+            if [ -n "$f" ] && [ ! -s "public/$f" ]; then
+              curl -fsS "${{ vars.PAGES_URL }}/$f" -o "public/$f" || rm -f "public/$f"
+            fi
+          done
+          ls -la public
+
+      - name: No directory listing
+        run: echo '<!doctype html><title>.</title>' > public/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      # deploy-pages sometimes fails right after upload ("Found 0 artifact(s)"): one retry
+      - id: deploy1
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before retrying the Pages deploy
+        if: steps.deploy1.outcome == 'failure'
+        run: sleep 20
+      - id: deploy2
+        if: steps.deploy1.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+
+      - name: Fail the run if a feed failed
+        if: steps.elko.outcome == 'failure' || steps.sanistal.outcome == 'failure'
+        run: |
+          echo "ELKO: ${{ steps.elko.outcome }}, Sanistal: ${{ steps.sanistal.outcome }}"
+          exit 1
