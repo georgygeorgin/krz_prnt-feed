@@ -128,6 +128,25 @@ jobs:
           fi
           ls -la public
 
+      # ELKO and Sanistal feeds (built by "ELKO + Sanistal XML feeds"): restore the latest
+      # copy so this deploy does not wipe them from the shared Pages site.
+      - uses: actions/cache/restore@v4
+        if: ${{ !inputs.probe && inputs.spec_parts == '' }}
+        with:
+          path: feeds-derived
+          key: feed-derived-none
+          restore-keys: feed-derived-
+      - name: Add the latest ELKO and Sanistal feeds
+        if: ${{ !inputs.probe && inputs.spec_parts == '' }}
+        run: |
+          cp -f feeds-derived/* public/ 2>/dev/null || true
+          for f in "${{ vars.ELKO_PLUS_FILE }}" "${{ vars.SANISTAL_FILE }}"; do
+            if [ -n "$f" ] && [ ! -s "public/$f" ]; then
+              curl -fsS "${{ vars.PAGES_URL }}/$f" -o "public/$f" || rm -f "public/$f"
+            fi
+          done
+          ls -la public
+
       - name: No directory listing
         if: ${{ !inputs.probe && inputs.spec_parts == '' }}
         run: echo '<!doctype html><title>.</title>' > public/index.html

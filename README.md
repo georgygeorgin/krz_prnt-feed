@@ -15,3 +15,12 @@ cena, kategorija, serija, akcija) and adds `kategorija_serija`, `noliktava_<ware
 fields the API sends. Products with 0 stock stay in the file so the import sets their stock to 0.
 
 Both workflows deploy the same Pages site, so each one first downloads the other feed and publishes it again.
+
+## ELKO and Sanistal (`derived/`, workflow `ELKO + Sanistal XML feeds`)
+
+Secrets: `ELKO_SRC_URL` (our own ELKO feed on the Oracle server, the file with the ELKO data), `SANISTAL_SRC_URL` (Sanistal's XML link).
+Variables: `ELKO_PLUS_FILE`, `SANISTAL_FILE` (hard-to-guess file names, e.g. `elko-<random>.xml`). `PAGES_URL` is shared.
+
+- `elko_plus.py`: same ELKO XML plus `<category_brand>` ("Category / Brand"). The ELKO token and IP never touch GitHub.
+- `sanistal_feed.py`: Sanistal XML in the standard `catalog/product` format, `category` = full path, `category_brand` = "path / brand", stock "10+" becomes 10.
+- The workflow has its own concurrency group. Prenta and F9 workflows restore the ELKO/Sanistal files from the cache (`feeds-derived`) before every deploy, and this workflow restores theirs right before its deploy, so nobody wipes anybody.
