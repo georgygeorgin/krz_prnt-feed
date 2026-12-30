@@ -5,11 +5,20 @@ Reads our own ELKO feed (built on the Oracle server, it has the ELKO token and t
 whitelisted IP) and writes the same XML with one extra tag per product. Nothing else
 changes. Usage: elko_plus.py SRC_URL OUT_FILE
 """
-import os, re, sys, urllib.request
+import os, re, sys, time, urllib.request
 
 src, out = sys.argv[1], sys.argv[2]
 req = urllib.request.Request(src, headers={'User-Agent': 'krz-feed'})
-data = urllib.request.urlopen(req, timeout=300).read().decode('utf-8')
+# The Oracle server is sometimes unreachable for a few minutes: try 3 times before giving up.
+for attempt in range(1, 4):
+    try:
+        data = urllib.request.urlopen(req, timeout=120).read().decode('utf-8')
+        break
+    except OSError as e:
+        print(f'attempt {attempt}: Oracle ELKO feed not reachable ({e})')
+        if attempt == 3:
+            sys.exit('Oracle ELKO feed not reachable, the old file stays online')
+        time.sleep(120)
 
 n_src = len(re.findall(r'<product>', data))
 if n_src < 1000:
