@@ -58,12 +58,24 @@ jobs:
           SRC: ${{ secrets.SANISTAL_SRC_URL }}
         run: python3 derived/sanistal_feed.py "$SRC" "public/${{ vars.SANISTAL_FILE }}"
 
+      # state/ok-elko and state/ok-sanistal hold the time of the last successful build of each feed
       - name: Keep the new files in the cache
+        id: keep
         run: |
-          rm -f feeds-derived/*
+          now=$(date +%s)
+          elko_ok=$(cat feeds-derived/state/ok-elko 2>/dev/null || echo "$now")
+          san_ok=$(cat feeds-derived/state/ok-sanistal 2>/dev/null || echo "$now")
+          [ "${{ steps.elko.outcome }}" = "success" ] && elko_ok=$now
+          [ "${{ steps.sanistal.outcome }}" = "success" ] && san_ok=$now
+          rm -f feeds-derived/* 2>/dev/null || true
+          mkdir -p feeds-derived/state
           for f in "${{ vars.ELKO_PLUS_FILE }}" "${{ vars.SANISTAL_FILE }}"; do
             [ -s "public/$f" ] && cp "public/$f" feeds-derived/ || true
           done
+          echo "$elko_ok" > feeds-derived/state/ok-elko
+          echo "$san_ok" > feeds-derived/state/ok-sanistal
+          echo "elko_age_h=$(( (now - elko_ok) / 3600 ))" >> "$GITHUB_OUTPUT"
+          echo "sanistal_age_h=$(( (now - san_ok) / 3600 ))" >> "$GITHUB_OUTPUT"
           ls -la feeds-derived
       - uses: actions/cache/save@v4
         with:
@@ -111,8 +123,15 @@ jobs:
         if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
-      - name: Fail the run if a feed failed
+      # A short outage of a source is not worth an e-mail: the old file stays online.
+      # The run fails (GitHub sends one e-mail) only when a feed has not updated for 12+ hours.
+      - name: Fail the run only if a feed is stale for 12+ hours
         if: steps.elko.outcome == 'failure' || steps.sanistal.outcome == 'failure'
         run: |
-          echo "ELKO: ${{ steps.elko.outcome }}, Sanistal: ${{ steps.sanistal.outcome }}"
-          exit 1
+          echo "ELKO: ${{ steps.elko.outcome }}, last OK ${{ steps.keep.outputs.elko_age_h }} h ago"
+          echo "Sanistal: ${{ steps.sanistal.outcome }}, last OK ${{ steps.keep.outputs.sanistal_age_h }} h ago"
+          if [ "${{ steps.keep.outputs.elko_age_h }}" -ge 12 ] || [ "${{ steps.keep.outputs.sanistal_age_h }}" -ge 12 ]; then
+            exit 1
+          fi
+          echo "::warning::A source was not reachable this time, the previous file stays online"
+
